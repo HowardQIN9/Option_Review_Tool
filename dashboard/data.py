@@ -62,7 +62,8 @@ def minute_bars(directory: Path, days: list[date]) -> pd.DataFrame:
     """Concatenate the daily 1-minute bar files of one symbol/contract; missing days are skipped."""
     parts = [b for d in days if (b := _read_bars(directory / f"{d}.csv")) is not None]
     if not parts:
-        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        empty_index = pd.DatetimeIndex([], tz=config.TZ, name="timestamp")
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"], index=empty_index)
     return pd.concat(parts)
 
 

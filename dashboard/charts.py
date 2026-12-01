@@ -20,6 +20,8 @@ def _naive(ts):
 
 
 def _window(bars: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    if bars.empty:
+        return bars.set_axis(pd.DatetimeIndex([]), axis=0)
     out = bars[(bars.index >= start - PAD) & (bars.index <= end + PAD)].copy()
     out.index = _naive(out.index)
     return out

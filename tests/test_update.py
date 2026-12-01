@@ -114,3 +114,22 @@ def test_plan_option_days_follows_open_positions():
         date(2026, 11, 26),
         date(2026, 11, 27),
     }
+
+
+def test_replay_with_no_bars_on_disk(tmp_path):
+    from dashboard import data
+    from dashboard.charts import replay_figure
+
+    empty = data.minute_bars(tmp_path, [date(2026, 11, 30)])
+    assert empty.empty and isinstance(empty.index, pd.DatetimeIndex)
+    episode = pd.Series(
+        {
+            "entry_time": pd.Timestamp("2026-11-27 10:00", tz=TZ),
+            "exit_time": pd.Timestamp("2026-11-30 10:32", tz=TZ),
+            "occ": "SPY261204C00600000",
+            "underlying": "SPY",
+            "avg_entry": 1.0,
+        }
+    )
+    fills = pd.DataFrame({"exec_time": [], "code": [], "price": [], "qty": []})
+    replay_figure(episode, fills, empty, empty)  # must not raise
