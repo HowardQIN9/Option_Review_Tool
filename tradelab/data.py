@@ -200,3 +200,132 @@ def episode(o, fills, open_=False):
         ret=(proceeds - cost) / cost if not open_ else np.nan,
         expired=any(x.code == "OEXP" for x in sells), is_open=open_,
         manual=any(x.manual for x in fills), rows=",".join(str(x.row) for x in fills))
+
+
+# ---------------------------------------------------------------------------- API-first fills
+# Daily updates build fills from the Robinhood API export, so no statement download is needed.
+# If a statement CSV is present it is used to reconcile: matched fills take the statement's exact
+# amount/fees, and anything that does not match is reported.
+
+FILL_COLUMNS = ["row", "date", "underlying", "expiry", "type", "strike", "occ", "code", "qty", "price", "amount",
+                "manual", "fees", "exec_time", "order_id", "order_type", "limit_price", "order_created"]
+SIGN = {"BTO": 1, "BTC": 1, "STC": -1, "STO": -1, "OEXP": -1}
+
+
+def fills_from_api(e):
+    """API executions -> standardized fills (same columns as `standardize`)."""
+    e = e[e["exec_qty"] > 0].copy()
+    e["exec_time"] = pd.to_datetime(e["exec_time"], utc=True, format="ISO8601").dt.tz_convert(TZ)
+    e["order_created"] = pd.to_datetime(e["order_created"], utc=True, format="ISO8601").dt.tz_convert(TZ)
+    e = e.sort_values(["exec_time", "exec_id"] if "exec_id" in e else ["exec_time"]).reset_index(drop=True)
+    code = e["side"].map({"buy": "BT", "sell": "ST"}) + e["position_effect"].map({"open": "O", "close": "C"})
+    gross = e["exec_qty"] * e["exec_price"] * 100
+    fees = e["fees"].fillna(0.0) if "fees" in e else pd.Series(0.0, index=e.index)
+    return pd.DataFrame({
+        # Numbered newest-first like the statement, so ties at the same timestamp sort the same way in fifo().
+        "row": range(len(e), 0, -1),
+        "date": e["exec_time"].dt.strftime("%Y-%m-%d"),
+        "underlying": e["symbol"],
+        "expiry": e["expiry"],
+        "type": e["type"],
+        "strike": e["strike"].astype(float),
+        "occ": [occ(u, x, t, k) for u, x, t, k in zip(e["symbol"], e["expiry"], e["type"], e["strike"])],
+        "code": code,
+        "qty": e["exec_qty"].astype(float),
+        "price": e["exec_price"].astype(float),
+        "amount": np.where(code.isin(["BTO", "BTC"]), -(gross + fees), gross - fees).round(2),
+        "manual": False,
+        "fees": fees.round(2),
+        "exec_time": e["exec_time"],
+        "order_id": e["order_id"],
+        "order_type": e["order_type"],
+        "limit_price": e["limit_price"],
+        "order_created": e["order_created"],
+    })
+
+
+def infer_expirations(f, now=None):
+    """Positions still open after their expiry are treated as expired worthless (synthetic OEXP at 16:00).
+    Returns (fills with OEXP rows, list of contracts that expired)."""
+    now = now or pd.Timestamp.now(tz=TZ)
+    net = f.assign(s=f["qty"] * f["code"].map(SIGN)).groupby("occ").agg(s=("s", "sum"), last=("row", "idxmax"))
+    rows, expired = [], []
+    for o, r in net[net["s"] > 1e-9].iterrows():
+        x = f.loc[r["last"]]
+        close = pd.Timestamp(f"{x['expiry']} 16:00", tz=TZ)
+        if close > now:
+            continue  # still open and not yet expired
+        rows.append({**x.to_dict(), "row": int(f["row"].max()) + len(rows) + 1, "date": x["expiry"],
+                     "code": "OEXP", "qty": float(r["s"]), "price": 0.0, "amount": 0.0, "fees": 0.0,
+                     "exec_time": close, "order_id": np.nan, "order_type": np.nan, "limit_price": np.nan,
+                     "order_created": pd.NaT})
+        expired.append(o)
+    if rows:
+        f = pd.concat([f, pd.DataFrame(rows)], ignore_index=True)
+    return f, expired
+
+
+def reconcile_with_statement(f, raw):
+    """Match API fills to the statement's option trades; matched fills take the statement's amount and fees.
+    Returns (fills, matched count, statement-only rows, API-only rows inside the statement period, last day,
+    contracts the statement confirms as expired)."""
+    st_all, _ = standardize(raw)
+    confirmed_expiries = set(st_all.loc[st_all["code"] == "OEXP", "occ"])
+    st = st_all[st_all["code"].isin(OPTION_CODES)].copy()
+    key = ["date", "occ", "code", "qty", "price"]
+    a = f[f["code"].isin(OPTION_CODES)].copy()
+    a["i"], st["i"] = a.groupby(key).cumcount(), st.groupby(key).cumcount()
+    m = a.reset_index().merge(st[key + ["i", "amount", "fees", "manual"]], on=key + ["i"], how="outer",
+                              suffixes=("", "_st"), indicator=True)
+    both = m[m["_merge"] == "both"].set_index("index")
+    f = f.copy()
+    f.loc[both.index, "amount"] = both["amount_st"]
+    f.loc[both.index, "fees"] = both["fees_st"]
+    f.loc[both.index, "manual"] = both["manual_st"].astype(bool)
+    last_day = st["date"].max() if len(st) else ""
+    api_only = m[(m["_merge"] == "left_only") & (m["date"] <= last_day)]
+    statement_only = m[m["_merge"] == "right_only"]
+    return f, len(both), statement_only, api_only, last_day, confirmed_expiries
+
+
+def load_fills(now=None):
+    """Standardized fills for the analysis, an issues table and a data-quality summary (markdown).
+
+    Primary source: the Robinhood API export (data/rh_option_executions.csv). The statement CSV, if
+    present, is only used to reconcile. Without an API export, falls back to the statement alone."""
+    if not API_EXEC.exists():
+        header, raw = read_raw()
+        fills, issues = standardize(raw)
+        text, issues_df = quality_report(header, raw, fills, issues)
+        return fills, issues_df, "- 数据来源：对账单（未找到 API 导出）\n" + text
+
+    issues, confirmed = [], set()
+    fills = fills_from_api(pd.read_csv(API_EXEC))
+    q = [f"- 数据来源：Robinhood API 导出 `{API_EXEC.name}`，期权成交 {len(fills)} 笔，"
+         f"{fills['date'].min()} 至 {fills['date'].max()}"]
+    if RAW_CSV is not None:
+        _, raw = read_raw()
+        fills, n, st_only, api_only, last_day, confirmed = reconcile_with_statement(fills, raw)
+        q.append(f"- 对账单 `{RAW_CSV.name}`（截至 {last_day}）：匹配 {n} 笔，金额与手续费以对账单为准；"
+                 f"对账单有但 API 没有 {len(st_only)} 笔，对账单期间内 API 有但对账单没有 {len(api_only)} 笔")
+        for r in st_only.itertuples():
+            issues.append(("statement_fill_without_api_execution", None, f"{r.date} {r.occ} {r.code} {r.qty}@{r.price}"))
+        for r in api_only.itertuples():
+            issues.append(("api_execution_missing_from_statement", None, f"{r.date} {r.occ} {r.code} {r.qty}@{r.price}"))
+        if after := int((fills["date"] > last_day).sum()):
+            q.append(f"- 对账单之后的新成交 {after} 笔：手续费按 API 订单费用分摊")
+    else:
+        q.append("- 未提供对账单：手续费按 API 订单费用分摊")
+    fills, expired = infer_expirations(fills, now)
+    q.append(f"- 到期作废（到期后仍持有，按到期日 16:00、价格 0 平仓）：{len(expired)} 个合约，"
+             f"其中 {len(set(expired) & confirmed)} 个已由对账单确认")
+    for o in sorted(set(expired) - confirmed):
+        issues.append(("inferred_expiration", None, f"{o}: 到期后仍有持仓，按作废处理；若到期时价内，请核实是否被行权"))
+    fills = fills.sort_values(["exec_time", "row"]).reset_index(drop=True)
+    trades = fills[fills.code.isin(OPTION_CODES)]
+    fee_pc = trades.fees / trades.qty
+    q.append(f"- 手续费：每张 ${fee_pc.min():.3f}–${fee_pc.max():.3f}，合计 ${fills.fees.sum():.2f}")
+    open_n = int((fills.assign(s=fills.qty * fills.code.map(SIGN)).groupby("occ")["s"].sum() > 1e-9).sum())
+    q.append(f"- 当前未平仓合约：{open_n}")
+    q.append(f"- 其他问题：{len(issues)} 条（见 data_issues.csv）")
+    return fills[FILL_COLUMNS], pd.DataFrame(issues, columns=["issue", "raw_row", "detail"]), "\n".join(q)

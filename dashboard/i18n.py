@@ -203,6 +203,32 @@ STRINGS: dict[str, dict[Lang, str]] = {
         "zh": "打开后，单笔笔记和标签会加到 trades.csv，当日笔记写入 daily_notes.md。",
         "en": "When on, trade notes and tags are added to trades.csv and day notes go into daily_notes.md.",
     },
+    # data update
+    "u_header": {"zh": "数据更新", "en": "Data update"},
+    "u_asof": {
+        "zh": "交易记录截至 {trades}，行情截至 {market}",
+        "en": "Trades through {trades}, market data through {market}",
+    },
+    "u_button": {"zh": "更新数据", "en": "Update data"},
+    "u_running": {"zh": "正在更新…（约 1–3 分钟）", "en": "Updating… (about 1–3 minutes)"},
+    "u_done": {"zh": "更新完成", "en": "Update complete"},
+    "u_partial": {
+        "zh": "部分完成：有一步被跳过，详见日志",
+        "en": "Partly done: a step was skipped, see the log",
+    },
+    "u_failed": {
+        "zh": "分析失败，已保留上一次的结果，详见日志",
+        "en": "Analysis failed; previous results kept. See the log.",
+    },
+    "u_log": {"zh": "更新日志", "en": "Update log"},
+    "u_no_key": {
+        "zh": "未找到 Alpaca key：请在项目文件夹的 .env 里填写（参考 .env.example）。",
+        "en": "No Alpaca key found: add it to .env in the project folder (see .env.example).",
+    },
+    "u_no_login": {
+        "zh": "还没有保存 Robinhood 登录：请先在终端运行 python export_rh_option_orders.py 登录一次。",
+        "en": "No saved Robinhood login: run python export_rh_option_orders.py in a terminal once to log in.",
+    },
     # filter descriptions
     "d_date": {"zh": "日期：{start} 至 {end}", "en": "Date: {start} to {end}"},
     "d_earliest": {"zh": "最早", "en": "earliest"},

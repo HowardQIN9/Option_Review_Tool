@@ -32,9 +32,7 @@ def main():
     R = {}
 
     # ---- Level 1: statement -> standardized fills, quality, FIFO, episodes
-    header, raw = data.read_raw()
-    fills, issues = data.standardize(raw)
-    dq_text, issues = data.quality_report(header, raw, fills, issues)
+    fills, issues, dq_text = data.load_fills()
     matches, episodes = data.fifo(fills)
     fills.to_csv(OUT / "fills_standardized.csv", index=False)
     matches.to_csv(OUT / "fifo_lot_matches.csv", index=False)

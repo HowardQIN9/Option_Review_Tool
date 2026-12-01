@@ -37,13 +37,14 @@ Robinhood 的对账单只记录**哪天**买卖了什么合约、价格多少，
 
 | 数据 | 来源 | 内容 |
 |---|---|---|
-| 交易记录 | Robinhood 对账单 CSV | 日期、合约、买卖方向、数量、价格、金额（含手续费） |
-| 精确成交时间 | Robinhood API（只读） | 每笔成交的时间戳（精确到毫秒），以及下单方式（限价/市价）、限价价格 |
+| 交易记录与精确成交时间 | Robinhood API（只读） | 每笔成交的合约、方向、数量、价格、手续费，时间戳精确到毫秒，以及下单方式（限价/市价）、限价价格 |
+| 对账单（可选） | Robinhood 对账单 CSV | 用来核对：匹配上的成交以对账单的金额和手续费为准 |
 | 标的的 1 分钟 K 线 | Alpaca 行情 API（免费账户） | 开高低收、成交量、成交笔数、VWAP；SIP 全市场合并行情 |
 | 期权合约本身的 1 分钟 K 线 | Alpaca 行情 API（免费账户） | 每个交易过的合约，在持仓期间逐分钟的成交价格 |
 
 - **Robinhood API** 的部分只读取历史订单，不会下单、改单或撤单。Robinhood 没有官方的公开 API，这里用的是开源库 `robin_stocks`，需要自己登录账户。
-- **下载哪些行情由程序自动决定**：程序读取对账单，找出交易过的标的、日期和合约，只下载需要的部分。
+- **对账单是可选的**：交易记录来自 API；如果提供了对账单，只用来核对成交和手续费。到期后仍持有的合约按到期作废处理。
+- **下载哪些行情由程序自动决定**：程序读取交易记录，找出交易过的标的、日期和合约，只下载需要的部分。
   - SPY、QQQ、IWM 下载了整个区间的每一个交易日，用来和"没交易的时刻"做对照。
   - 其他个股只下载有交易的那几天。
   - 期权合约从第一次买入下载到最后一次卖出，隔夜持仓的日子也包括在内。
@@ -121,7 +122,7 @@ Alpaca 标的 + 期权 1 分钟 K 线 ──────────────
 | Python | 运行程序的软件。推荐安装 Anaconda，它自带 Python 和大部分要用的库 | 免费 |
 | 这个项目的文件 | 在 GitHub 页面点绿色的 **Code** 按钮 → **Download ZIP**，下载后解压 | 免费 |
 | Alpaca 账户 | 用来下载历史行情，注册后拿到 API key（一串密钥） | 免费 |
-| Robinhood 对账单 | 在 Robinhood 里导出交易记录 CSV | 免费 |
+| Robinhood 账户 | 交易记录通过 Robinhood API 用你自己的登录下载（只读） | 免费 |
 
 ### 最省事的方法：让 AI 帮你装和运行
 
@@ -170,22 +171,23 @@ pip install -r requirements.txt
 2. 登录后，在控制台里找到 API Keys，生成一组 key。你会得到两串字符：**Key** 和 **Secret**。
 3. Secret 只会显示一次，记得先保存好。不要把它发给别人，也不要上传到网上。
 
-**第 6 步：放好对账单**
+**第 6 步：保存 Alpaca key**
 
-把从 Robinhood 导出的 CSV 放进项目文件夹（和 `README.md` 放在一起）。文件夹里只能有这一个 `.csv` 文件。
+在项目文件夹里，把 `.env.example` 复制一份，改名为 `.env`，用记事本打开，把 Key 和 Secret 分别粘贴到等号后面。
 
-**第 7 步：按下一节的第 3 步开始运行**
+**第 7 步：按下一节的第 2 步开始运行**
 
-从"导出精确成交时间"开始，依次往下做即可。
+从"登录 Robinhood 一次"开始，依次往下做即可。之后每天更新，只需要在界面里点一下**"更新数据"**。
 
 ### 常见问题
 
 - **提示 `'python' 不是内部或外部命令`**：说明没有在 Anaconda Prompt 里运行，或者 Python 没装好。关掉窗口，从开始菜单重新打开 Anaconda Prompt 再试。
 - **提示 `No module named ...`**：通常是忘了进入环境。先运行 `.venv\Scripts\activate`，确认开头有 `(.venv)` 再试；还不行就重新运行一次 `pip install -r requirements.txt`。
-- **提示 `set ALPACA_API_KEY and ALPACA_API_SECRET`**：说明 Alpaca key 没有设置，或者关掉窗口后失效了。每次打开新窗口都要重新设置一次。
+- **提示"未找到 Alpaca key"**：确认 `.env` 在项目文件夹里（不是 `.env.txt`），并且两行都填了。
+- **提示"Robinhood 登录已过期"**：在终端运行 `python export_rh_option_orders.py` 重新登录，然后再更新。
 - **Robinhood 登录失败**：确认账号密码正确，并留意手机上的两步验证提醒。
 
-**安全提示：** Robinhood 登录成功后，程序会在你电脑的用户文件夹里保存一个登录凭证（`.tokens\robinhood.pickle`），方便下次免登录。拿到这个文件的人，在它过期之前相当于登录了你的账户。导出完数据后，建议把这个文件删掉。
+**安全提示：** Robinhood 登录成功后，程序会在你电脑的用户文件夹里保存一个登录凭证（`.tokens\robinhood.pickle`），方便下次免登录。拿到这个文件的人，在它过期之前相当于登录了你的账户。每天更新需要用到这个文件，所以请保管好你的电脑；不再使用这个工具时，把它删掉。
 
 ---
 
@@ -201,37 +203,30 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-**2. 准备 Robinhood 对账单**
-
-在 Robinhood 的 "Reports and statements" 里导出交易记录 CSV，放到项目根目录。根目录下只能有这一个 `.csv` 文件。
-
-**3. 导出精确成交时间（只读）**
+**2. 登录 Robinhood 一次，导出交易记录（只读）**
 
 ```powershell
 python export_rh_option_orders.py
 ```
 
-运行时会在终端里要求输入 Robinhood 账号、密码和两步验证。登录凭证由 `robin_stocks` 缓存在本机用户目录，不在项目文件夹里。
+运行时会在终端里要求输入 Robinhood 账号、密码和两步验证，然后下载全部期权订单，包括精确成交时间和手续费。登录凭证由 `robin_stocks` 缓存在本机用户目录（不在项目文件夹里），之后的更新会直接使用它。凭证过期时，重新运行这条命令即可。
 
-**4. 设置 Alpaca API key**
+**3. （可选）放一份 Robinhood 对账单**
 
-在 PowerShell 里：
+交易记录以 API 为准。如果你也在项目根目录放一份对账单 CSV（在 "Reports and statements" 里导出，根目录下只能有这一个 `.csv`），它会用来核对：匹配上的成交以对账单的手续费为准，对不上的会列在 `output/data_quality.md` 里。到期后仍持有的合约按到期作废处理。
 
-```powershell
-$env:ALPACA_API_KEY = "你的 key"
-$env:ALPACA_API_SECRET = "你的 secret"
+**4. 保存 Alpaca API key**
+
+把 `.env.example` 复制为 `.env`，填上两个值：
+
+```
+ALPACA_API_KEY=你的key
+ALPACA_API_SECRET=你的secret
 ```
 
-在 Anaconda Prompt 里（新手安装用的是这个），写法不一样，等号两边不要加空格和引号：
+`.env` 已加入 `.gitignore`，不会上传。也可以用同名的环境变量。
 
-```bat
-set ALPACA_API_KEY=你的key
-set ALPACA_API_SECRET=你的secret
-```
-
-这样设置只对当前窗口有效，关掉窗口后需要重新设置。
-
-**5. 下载行情**
+**5. 第一次下载行情**（之后由 `update.py` 自动完成）
 
 ```powershell
 # SPY/QQQ/IWM：区间内每个交易日
@@ -267,6 +262,16 @@ streamlit run streamlit_app.py
 - **导出给 LLM 分析**：在左侧栏底部，点击后弹出导出窗口，使用当前的筛选条件。美元金额和笔记默认都不导出。
 - **中英文切换**：左侧栏顶部选择语言，导出的分析包也会使用同一种语言。也可以直接打开 `http://localhost:8501/?lang=en`。
 
+**每天更新**
+
+收盘后，点左侧栏底部的**"更新数据"**（或运行 `python update.py`）。它会：
+
+1. 用保存的登录从 Robinhood 下载最新的期权订单（只读）；
+2. 从 Alpaca 补齐到最近一个已收盘交易日的 1 分钟行情（SPY/QQQ/IWM 每个交易日，其他标的和合约只补交易过或仍持有的日子）；
+3. 在临时文件夹里重新运行分析，全部成功后才替换 `output/`，任何一步失败都不会留下写了一半的结果。
+
+左侧栏会显示交易记录和行情分别更新到了哪一天。如果 Robinhood 登录已过期，更新会提示你，并继续完成其他步骤；在终端运行 `python export_rh_option_orders.py` 重新登录即可。界面本身从不要求输入密码。
+
 **8. 运行测试（开发者）**
 
 ```powershell
@@ -280,7 +285,8 @@ pytest
 
 | 文件 | 作用 |
 |---|---|
-| `export_rh_option_orders.py` | 从 Robinhood API 导出期权订单和精确成交时间 |
+| `update.py` | 每天更新：Robinhood 交易 → Alpaca 行情 → 重新分析，一次完成 |
+| `export_rh_option_orders.py` | 从 Robinhood API 导出期权订单、精确成交时间和手续费 |
 | `fetch_minute_bars.py` | 从 Alpaca 下载标的 1 分钟 K 线 |
 | `fetch_option_bars.py` | 从 Alpaca 下载期权合约 1 分钟 K 线 |
 | `run_analysis.py` | 主分析入口：数据清洗、配对、统计、回测、生成报告和图表 |
@@ -288,7 +294,7 @@ pytest
 | `tradelab/` | 分析代码：数据处理（`data.py`）、行情和 Greeks（`market.py`）、统计（`analytics.py`）、图表（`charts.py`）、参数（`config.py`） |
 | `build_fills.py`、`analyze_trades.py` | 早期版本：只针对 SPY/QQQ/IWM 的独立往返交易分析 |
 | `streamlit_app.py` | 复盘界面入口 |
-| `dashboard/` | 界面背后的逻辑：读取数据（`data.py`）、筛选（`filters.py`）、统计与置信区间（`stats.py`）、复盘图（`charts.py`）、导出分析包（`export.py`、`export_dialog.py`）、交易笔记（`notes.py`、`notes_dialog.py`）、日历（`calendar_view.py`）、中英文文案（`i18n.py`） |
+| `dashboard/` | 界面背后的逻辑：读取数据（`data.py`）、筛选（`filters.py`）、统计与置信区间（`stats.py`）、复盘图（`charts.py`）、导出分析包（`export.py`、`export_dialog.py`）、交易笔记（`notes.py`、`notes_dialog.py`）、日历（`calendar_view.py`）、数据更新按钮（`update_panel.py`）、中英文文案（`i18n.py`） |
 | `tests/` | 单元测试 |
 
 个人交易数据（对账单、`data/`、`output/`、`exports/`、`notes/`）都不包含在仓库里。

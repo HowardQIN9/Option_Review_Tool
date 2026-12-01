@@ -37,13 +37,14 @@ So the core of the project is **adding the time dimension back**: putting every 
 
 | Data | Source | Contents |
 |---|---|---|
-| Trade history | Robinhood statement CSV | Date, contract, side, quantity, price, amount (incl. fees) |
-| Exact fill times | Robinhood API (read-only) | Timestamp of every fill (millisecond precision), order type (limit/market), limit price |
+| Trades and exact fill times | Robinhood API (read-only) | Contract, side, quantity, price and fees of every fill, timestamped to the millisecond; order type (limit/market), limit price |
+| Statement (optional) | Robinhood statement CSV | Used to cross-check: matched fills take the statement's amount and fees |
 | Underlying 1-minute bars | Alpaca market data API (free account) | OHLC, volume, trade count, VWAP; SIP consolidated feed |
 | 1-minute bars of each option contract | Alpaca market data API (free account) | Minute-by-minute trade prices of every contract traded, over the holding period |
 
 - **Robinhood API**: the code only reads order history. It never places, changes or cancels orders. Robinhood has no official public API, so this uses the open-source library `robin_stocks`, and you log in to your own account.
-- **What gets downloaded is decided automatically.** The scripts read the statement to find the tickers, days and contracts you traded, and download only those.
+- **What gets downloaded is decided automatically.** The scripts read your trades to find the tickers, days and contracts you traded, and download only those.
+- **The statement is optional.** Trades come from the API; a statement CSV, if provided, is only used to cross-check fills and fees.
   - SPY, QQQ and IWM: every trading day in the period, so the moments you traded can be compared with the moments you didn't.
   - Other stocks: only the days you traded them.
   - Option contracts: from the first buy to the last sell, including days held overnight.
@@ -121,7 +122,7 @@ If you only want to understand the project, you can stop here; nothing needs to 
 | Python | The software that runs the programs. Installing Anaconda is recommended; it includes Python and most of the libraries used here | Free |
 | This project's files | On the GitHub page, click the green **Code** button → **Download ZIP**, then unzip it | Free |
 | An Alpaca account | Used to download historical market data. You get an API key (a pair of secret strings) after signing up | Free |
-| A Robinhood statement | Export your trade history as a CSV from Robinhood | Free |
+| A Robinhood account | Your trades are downloaded through Robinhood's API with your own login (read-only) | Free |
 
 ### Easiest: let an AI install and run it
 
@@ -170,22 +171,23 @@ pip install -r requirements.txt
 2. After logging in, find API Keys in the dashboard and generate a key. You get two strings: a **Key** and a **Secret**.
 3. The Secret is shown only once, so save it first. Don't share it with anyone or upload it anywhere.
 
-**Step 6: Add your statement**
+**Step 6: Save the Alpaca key**
 
-Put the CSV exported from Robinhood into the project folder (next to `README.md`). It must be the only `.csv` file there.
+In the project folder, copy `.env.example` to a new file named `.env`, open it with Notepad, and paste your Key and Secret after the equals signs.
 
-**Step 7: Continue from step 3 of the next section**
+**Step 7: Continue from step 2 of the next section**
 
-Start at "Export exact fill times" and work through the steps in order.
+Start at "Log in to Robinhood once" and work through the steps in order. After that, updating is one click on **Update data** in the dashboard.
 
 ### Common problems
 
 - **`'python' is not recognized as an internal or external command`**: you are not in Anaconda Prompt, or Python isn't installed correctly. Close the window, reopen Anaconda Prompt from the Start menu and try again.
 - **`No module named ...`**: usually the environment isn't active. Run `.venv\Scripts\activate`, check that the prompt starts with `(.venv)`, and try again. If it still fails, run `pip install -r requirements.txt` once more.
-- **`set ALPACA_API_KEY and ALPACA_API_SECRET`**: the Alpaca key isn't set, or it was lost when the window closed. It must be set again in every new window.
+- **"Alpaca key not found"**: check that `.env` is in the project folder (not `.env.txt`) and contains both lines.
+- **"saved Robinhood login has expired"**: run `python export_rh_option_orders.py` in a terminal and log in again, then update.
 - **Robinhood login fails**: check your username and password, and watch your phone for the two-factor prompt.
 
-**Security note:** after a successful Robinhood login, a login token is saved in your user folder (`.tokens\robinhood.pickle`) so you don't have to log in next time. Anyone who has this file is effectively logged in to your account until it expires. Delete it once you have exported your data.
+**Security note:** after a successful Robinhood login, a login token is saved in your user folder (`.tokens\robinhood.pickle`) so you don't have to log in next time. Anyone who has this file is effectively logged in to your account until it expires. Daily updates need this file, so keep your computer secure; if you stop using the tool, delete it.
 
 ---
 
@@ -201,37 +203,30 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-**2. Add the Robinhood statement**
-
-Export your trade history CSV from "Reports and statements" in Robinhood and put it in the project root. It must be the only `.csv` file in the root.
-
-**3. Export exact fill times (read-only)**
+**2. Log in to Robinhood once and export your trades (read-only)**
 
 ```powershell
 python export_rh_option_orders.py
 ```
 
-The script asks for your Robinhood username, password and two-factor code in the terminal. `robin_stocks` caches the login token in your user folder, outside the project.
+The script asks for your Robinhood username, password and two-factor code in the terminal, then downloads every option order with exact fill times and fees. `robin_stocks` caches the login token in your user folder (outside the project), so later updates reuse it. When the token expires, run this command again.
 
-**4. Set the Alpaca API key**
+**3. (Optional) Add a Robinhood statement**
 
-In PowerShell:
+The API export is the main source. If you also put a statement CSV from "Reports and statements" in the project root (as the only `.csv` there), it is used to cross-check: matched fills take the statement's exact fees, and anything that doesn't match is listed in `output/data_quality.md`. Positions still held after expiry are treated as expired worthless.
 
-```powershell
-$env:ALPACA_API_KEY = "your key"
-$env:ALPACA_API_SECRET = "your secret"
+**4. Save the Alpaca API key**
+
+Copy `.env.example` to `.env` and fill in the two values:
+
+```
+ALPACA_API_KEY=your-key
+ALPACA_API_SECRET=your-secret
 ```
 
-In Anaconda Prompt (used in the beginner steps) the syntax is different, with no spaces or quotes around the equals sign:
+`.env` is git-ignored. Environment variables with the same names also work.
 
-```bat
-set ALPACA_API_KEY=your-key
-set ALPACA_API_SECRET=your-secret
-```
-
-These settings last only for the current window.
-
-**5. Download market data**
+**5. First download of market data** (later, `update.py` does this for you)
 
 ```powershell
 # SPY/QQQ/IWM: every trading day in the range
@@ -267,6 +262,16 @@ Your browser opens `http://localhost:8501`. The dashboard runs only on your comp
 - **Export for LLM analysis**: at the bottom of the sidebar. It opens a dialog that uses the current filters. Dollar amounts and notes are both off by default.
 - **Chinese / English**: pick the language at the top of the sidebar; the exported pack uses the same language. You can also open `http://localhost:8501/?lang=en` directly.
 
+**Daily update**
+
+After the market closes, click **Update data** at the bottom of the sidebar (or run `python update.py`). It:
+
+1. downloads your latest option orders from Robinhood with the saved login (read-only);
+2. downloads the missing 1-minute bars from Alpaca up to the last completed session (SPY/QQQ/IWM every trading day, other tickers and contracts only where you traded or still hold them);
+3. re-runs the analysis into a temporary folder and swaps it in only if it succeeds, so a failure never leaves half-written results.
+
+The sidebar shows how far the trades and market data go. If the Robinhood login has expired, the update says so and carries on with the other steps; run `python export_rh_option_orders.py` in a terminal to log in again. The dashboard never asks for your password.
+
 **8. Run the tests (developers)**
 
 ```powershell
@@ -280,7 +285,8 @@ The tests use only made-up sample data, so no real trading history is needed.
 
 | File | Purpose |
 |---|---|
-| `export_rh_option_orders.py` | Export option orders and exact fill times from the Robinhood API |
+| `update.py` | Daily update: Robinhood trades → Alpaca bars → analysis, in one go |
+| `export_rh_option_orders.py` | Export option orders, exact fill times and fees from the Robinhood API |
 | `fetch_minute_bars.py` | Download underlying 1-minute bars from Alpaca |
 | `fetch_option_bars.py` | Download option contract 1-minute bars from Alpaca |
 | `run_analysis.py` | Main analysis entry point: cleaning, matching, statistics, backtests, report and charts |
@@ -288,7 +294,7 @@ The tests use only made-up sample data, so no real trading history is needed.
 | `tradelab/` | Analysis code: data handling (`data.py`), market data and Greeks (`market.py`), statistics (`analytics.py`), charts (`charts.py`), parameters (`config.py`) |
 | `build_fills.py`, `analyze_trades.py` | Earlier standalone round-trip analysis for SPY/QQQ/IWM only |
 | `streamlit_app.py` | Dashboard entry point |
-| `dashboard/` | Dashboard logic: data loading (`data.py`), filters (`filters.py`), statistics and confidence intervals (`stats.py`), replay chart (`charts.py`), analysis-pack export (`export.py`, `export_dialog.py`), journal (`notes.py`, `notes_dialog.py`), calendar (`calendar_view.py`), Chinese/English text (`i18n.py`) |
+| `dashboard/` | Dashboard logic: data loading (`data.py`), filters (`filters.py`), statistics and confidence intervals (`stats.py`), replay chart (`charts.py`), analysis-pack export (`export.py`, `export_dialog.py`), journal (`notes.py`, `notes_dialog.py`), calendar (`calendar_view.py`), data update button (`update_panel.py`), Chinese/English text (`i18n.py`) |
 | `tests/` | Unit tests |
 
 Personal trading data (the statement, `data/`, `output/`, `exports/`, `notes/`) is not included in the repository.

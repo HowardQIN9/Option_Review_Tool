@@ -30,6 +30,7 @@ from dashboard.i18n import DEFAULT_LANG, LANGUAGES, Lang, label, month_title, t,
 from dashboard.notes import Note, NoteStore
 from dashboard.notes_dialog import open_notes_dialog
 from dashboard.stats import Summary, summarize
+from dashboard.update_panel import update_panel
 
 
 def current_lang() -> Lang:
@@ -487,6 +488,7 @@ def main() -> None:
         show_summary(summarize(selected))
 
     sidebar_actions(selected, fills, flt, notes)
+    update_panel(fills["exec_time"].max().date() if len(fills) else None, LANG)
     tab_list, tab_replay = st.tabs([t("tab_list", LANG), t("tab_replay", LANG)])
     with tab_list:
         show_table(selected, notes)

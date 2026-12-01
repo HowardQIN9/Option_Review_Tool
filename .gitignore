@@ -18,3 +18,7 @@ exports/
 
 # Personal journal notes
 notes/
+
+# Temporary folders used by update.py
+output_new/
+output_old/

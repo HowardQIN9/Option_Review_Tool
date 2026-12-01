@@ -20,8 +20,9 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from tradelab import config as _config  # noqa: F401  (loads ALPACA_* keys from .env)
+
 ROOT = Path(__file__).parent
-TRADES = next(ROOT.glob("*.csv"))
 OUT = ROOT / "data" / "option_minute"
 TZ = "America/New_York"
 DESC = re.compile(r"^(\S+) (\d+/\d+/\d{4}) (Call|Put) \$([\d,.]+)$")
@@ -43,22 +44,33 @@ def occ(root, expiry, cp, strike):
     return f"{root}{expiry:%y%m%d}{cp[0]}{round(strike * 1000):08d}"
 
 
-def load_contracts(symbols):
-    df = pd.read_csv(TRADES, on_bad_lines="skip", usecols=range(9)).dropna(subset=["Activity Date"])
-    df = df[df["Instrument"].isin(symbols) & df["Trans Code"].isin(["BTO", "STC", "STO", "BTC"])]
-    rows = []
-    for desc, day in zip(df["Description"], pd.to_datetime(df["Activity Date"]).dt.date):
-        m = DESC.match(desc.strip())
-        if not m:
-            print(f"skip unparsed: {desc!r}", file=sys.stderr)
-            continue
-        root, exp, cp, k = m.groups()
-        exp = pd.to_datetime(exp).date()
-        k = float(k.replace(",", ""))
-        rows.append(dict(symbol=occ(root, exp, cp, k), underlying=root, expiry=exp, type=cp,
-                         strike=k, day=day))
-    t = pd.DataFrame(rows)
+def load_contracts(symbols, fills=None):
+    """Every contract I traded on these underlyings, with its first and last trade day."""
+    if fills is None:
+        from tradelab.data import load_fills
+
+        fills = load_fills()[0]
+    f = fills[fills["underlying"].isin(symbols) & (fills["code"] != "OEXP")]
+    f = f.assign(day=pd.to_datetime(f["date"]).dt.date, expiry=pd.to_datetime(f["expiry"]).dt.date)
+    t = f.rename(columns={"occ": "symbol"})
     return t.groupby(["symbol", "underlying", "expiry", "type", "strike"]).day.agg(["min", "max"]).reset_index()
+
+
+def save_day(bars_by_symbol, symbols, day):
+    """Write one CSV per contract for `day`; returns the contracts that had no bars."""
+    empty = []
+    for s in symbols:
+        b = bars_by_symbol.get(s)
+        if not b:
+            empty.append(s)
+            continue
+        d = pd.DataFrame(b).rename(columns={"t": "timestamp", "o": "open", "h": "high", "l": "low",
+                                            "c": "close", "v": "volume", "n": "trades", "vw": "vwap"})
+        d["timestamp"] = pd.to_datetime(d["timestamp"], utc=True).dt.tz_convert(TZ)
+        (OUT / s).mkdir(parents=True, exist_ok=True)
+        d[["timestamp", "open", "high", "low", "close", "volume", "trades", "vwap"]].to_csv(
+            OUT / s / f"{day}.csv", index=False)
+    return empty
 
 
 def fetch_day(symbols, day, headers):
@@ -103,18 +115,9 @@ def main():
         got = {}
         for i in range(0, len(syms), 100):
             got.update(fetch_day(syms[i:i + 100], day, headers))
-        for s in syms:
-            b = got.get(s)
-            if not b:
-                empty.append((s, day))
-                continue
-            d = pd.DataFrame(b).rename(columns={"t": "timestamp", "o": "open", "h": "high", "l": "low",
-                                                "c": "close", "v": "volume", "n": "trades", "vw": "vwap"})
-            d["timestamp"] = pd.to_datetime(d["timestamp"], utc=True).dt.tz_convert(TZ)
-            (OUT / s).mkdir(exist_ok=True)
-            d[["timestamp", "open", "high", "low", "close", "volume", "trades", "vwap"]].to_csv(
-                OUT / s / f"{day}.csv", index=False)
-        print(f"{day}: {len(syms) - sum(1 for e in empty if e[1] == day)}/{len(syms)} contracts")
+        missing = save_day(got, syms, day)
+        empty += [(s, day) for s in missing]
+        print(f"{day}: {len(syms) - len(missing)}/{len(syms)} contracts")
     print(f"\n{len(c)} contracts; {len(empty)} contract-days with no bars")
     for s, d in empty:
         print(f"  {s} {d}")

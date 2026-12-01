@@ -20,8 +20,9 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from tradelab import config as _config  # noqa: F401  (loads ALPACA_* keys from .env)
+
 ROOT = Path(__file__).parent
-TRADES = next(ROOT.glob("*.csv"))
 OUT = ROOT / "data" / "minute"
 OUT_EXT = ROOT / "data" / "minute_ext"     # --extended: 04:00-19:59 ET (pre-market + regular + after-hours)
 TZ = "America/New_York"
@@ -39,11 +40,15 @@ def get_with_retry(url, **kw):
     r.raise_for_status()
 
 
-def trade_days(symbols):
-    df = pd.read_csv(TRADES, on_bad_lines="skip", usecols=range(9)).dropna(subset=["Activity Date"])
-    o = df[df["Description"].str.contains(r" (?:Call|Put) \$", na=False) & df["Instrument"].isin(symbols)]
-    o = o.assign(d=pd.to_datetime(o["Activity Date"]).dt.date)
-    return {s: sorted(g["d"].unique()) for s, g in o.groupby("Instrument")}
+def trade_days(symbols, fills=None):
+    """Days on which I traded options on each symbol (from the standardized fills)."""
+    if fills is None:
+        from tradelab.data import load_fills
+
+        fills = load_fills()[0]
+    f = fills[fills["underlying"].isin(symbols) & (fills["code"] != "OEXP")]
+    f = f.assign(d=pd.to_datetime(f["date"]).dt.date)
+    return {s: sorted(g["d"].unique()) for s, g in f.groupby("underlying")}
 
 
 def regular_session(df):

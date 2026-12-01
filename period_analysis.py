@@ -40,8 +40,7 @@ run_pct = {"胜率", "收益率中位", "≤-50%占比", "权利金效率", "ETF
 
 
 def main():
-    header, raw = data.read_raw()
-    fills, issues = data.standardize(raw)
+    fills, issues, _ = data.load_fills()
     matches, episodes = data.fifo(fills)
     ep = an.enrich(episodes, matches)
     ep, daily = an.behavior(ep, fills)

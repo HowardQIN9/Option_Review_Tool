@@ -14,7 +14,7 @@ filterwarnings = ["ignore:The 'generic' unit for NumPy timedelta:DeprecationWarn
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-include = ["dashboard/**/*.py", "tests/**/*.py", "streamlit_app.py"]
+include = ["dashboard/**/*.py", "tests/**/*.py", "streamlit_app.py", "update.py", "export_rh_option_orders.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
